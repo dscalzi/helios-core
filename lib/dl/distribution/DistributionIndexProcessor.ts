@@ -75,13 +75,21 @@ export class DistributionIndexProcessor extends IndexProcessor {
             throw new AssetGuardError(`Invalid server id ${this.serverId}`)
         }
 
-        const modLoaderModule = server.modules.find(({ rawModule: { type } }) => type === Type.ForgeHosted || type === Type.Forge || type === Type.Fabric)
+        // Find mod loader module - now includes NeoForge
+        const modLoaderModule = server.modules.find(({ rawModule: { type } }) => 
+            type === Type.ForgeHosted || 
+            type === Type.Forge || 
+            type === Type.Fabric ||
+            type === Type.NeoForge // Added NeoForge support
+        )
 
         if(modLoaderModule == null) {
             throw new AssetGuardError('No mod loader found!')
         }
 
+        // NeoForge uses the same version manifest approach as Fabric and ForgeGradle3+
         if(modLoaderModule.rawModule.type === Type.Fabric
+            || modLoaderModule.rawModule.type === Type.NeoForge // NeoForge always uses version manifest
             || DistributionIndexProcessor.isForgeGradle3(server.rawServer.minecraftVersion, modLoaderModule.getMavenComponents().version)) {
             return await this.loadVersionManifest<VersionJsonBase>(modLoaderModule)
         } else {
@@ -89,7 +97,6 @@ export class DistributionIndexProcessor extends IndexProcessor {
             const zip = new StreamZip.async({ file: modLoaderModule.getPath() })
 
             try {
-
                 const data = JSON.parse((await zip.entryData('version.json')).toString('utf8')) as VersionJsonBase
                 const writePath = getVersionJsonPath(this.commonDir, data.id)
     
@@ -141,6 +148,24 @@ export class DistributionIndexProcessor extends IndexProcessor {
         } catch(err) {
             throw new Error('Forge version is complex (changed).. launcher requires a patch.')
         }
+    }
+
+    /**
+     * Check if a mod loader type is NeoForge.
+     * @param type The module type to check.
+     * @returns True if the type is NeoForge.
+     */
+    public static isNeoForge(type: Type): boolean {
+        return type === Type.NeoForge
+    }
+
+    /**
+     * Check if a mod type is a NeoForge mod.
+     * @param type The module type to check.
+     * @returns True if the type is a NeoForge mod.
+     */
+    public static isNeoForgeMod(type: Type): boolean {
+        return type === Type.NeoForgeMod
     }
 
 }
