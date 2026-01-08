@@ -22,33 +22,21 @@ export class HeliosDistribution {
     }
 
     private resolveMainServerIndex(): void {
-
-        if(this.rawDistribution.servers.length > 0) {
-            for(let i=0; i<this.rawDistribution.servers.length; i++) {
-                if(this.mainServerIndex == null) {
-                    if(this.rawDistribution.servers[i].mainServer) {
-                        this.mainServerIndex = i
-                    }
-                } else {
-                    this.rawDistribution.servers[i].mainServer = false
-                }
+        for(let i=0; i<this.rawDistribution.servers.length; i++) {
+            if(this.rawDistribution.servers[i].mainServer) {
+                this.mainServerIndex = i
+                return
             }
-            if(this.mainServerIndex == null) {
-                this.mainServerIndex = 0
-                this.rawDistribution.servers[this.mainServerIndex].mainServer = true
-            }
-        } else {
-            logger.warn('Distribution has 0 configured servers. This doesnt seem right..')
-            this.mainServerIndex = 0
         }
+        this.mainServerIndex = this.rawDistribution.servers.length > 0 ? 0 : -1
     }
 
     public getMainServer(): HeliosServer | null {
-        return this.mainServerIndex < this.servers.length ? this.servers[this.mainServerIndex] : null
+        return this.mainServerIndex > -1 ? this.servers[this.mainServerIndex] : null
     }
 
     public getServerById(id: string): HeliosServer | null {
-        return this.servers.find(s => s.rawServer.id === id) || null
+        return this.servers.find(s => s.rawServer.id === id) ?? null
     }
 
 }
@@ -65,83 +53,86 @@ export class HeliosServer {
         commonDir: string,
         instanceDir: string
     ) {
+        this.modules = rawServer.modules.map(m => new HeliosModule(m, rawServer.id, commonDir, instanceDir))
         const { hostname, port } = this.parseAddress()
         this.hostname = hostname
         this.port = port
         this.effectiveJavaOptions = this.parseEffectiveJavaOptions()
-        this.modules = rawServer.modules.map(m => new HeliosModule(m, rawServer.id, commonDir, instanceDir))
     }
 
     private parseAddress(): { hostname: string, port: number } {
-        // Srv record lookup here if needed.
-        if(this.rawServer.address.includes(':')) {
-            const pieces = this.rawServer.address.split(':')
-            const port = Number(pieces[1])
-
-            if(!Number.isInteger(port)) {
-                throw new Error(`Malformed server address for ${this.rawServer.id}. Port must be an integer!`)
+        const address = this.rawServer.address
+        const pieces = address.split(':')
+        if(pieces.length > 1) {
+            return {
+                hostname: pieces[0],
+                port: Number(pieces[1])
             }
-
-            return { hostname: pieces[0], port }
         } else {
-            return { hostname: this.rawServer.address, port: 25565 }
+            return {
+                hostname: pieces[0],
+                port: 25565
+            }
         }
     }
 
     private parseEffectiveJavaOptions(): Required<JavaVersionProps> {
 
-        const options: JavaPlatformOptions[] = this.rawServer.javaOptions?.platformOptions ?? []
+        // Quicker reference.
+        const javaOptions = this.rawServer.javaOptions
 
-        const mergeableProps: JavaVersionProps[] = []
-        for(const option of options) {
+        if(javaOptions == null) {
+            return this.defaultUndefinedJavaOptions({})
+        }
 
-            if (option.platform === process.platform) {
-                if (option.architecture === process.arch) {
-                    mergeableProps[0] = option
-                } else {
-                    mergeableProps[1] = option
-                }
+        // Calculate platform first.
+        if(javaOptions.platformOptions != null) {
+
+            // Current platform, current architecture.
+            const currentArchOptions = javaOptions.platformOptions.find(({ platform, architecture }) => platform === process.platform && architecture === process.arch)
+            if(currentArchOptions != null) {
+                return this.defaultUndefinedJavaOptions(currentArchOptions)
             }
-        }
-        mergeableProps[3] = {
-            distribution: this.rawServer.javaOptions?.distribution,
-            supported: this.rawServer.javaOptions?.supported,
-            suggestedMajor: this.rawServer.javaOptions?.suggestedMajor
-        }
 
-        const merged: JavaVersionProps = {}
-        for(let i=mergeableProps.length-1; i>=0; i--) {
-            if(mergeableProps[i] != null) {
-                merged.distribution = mergeableProps[i].distribution
-                merged.supported = mergeableProps[i].supported
-                merged.suggestedMajor = mergeableProps[i].suggestedMajor
+            // Current platform, any architecture.
+            const anyArchOptions = javaOptions.platformOptions.find(({ platform, architecture }) => platform === process.platform && architecture == null)
+            if(anyArchOptions != null) {
+                return this.defaultUndefinedJavaOptions(anyArchOptions)
             }
         }
 
-        return this.defaultUndefinedJavaOptions(merged)
+        // Java Options base properties.
+        return this.defaultUndefinedJavaOptions(javaOptions)
+
     }
 
     private defaultUndefinedJavaOptions(props: JavaVersionProps): Required<JavaVersionProps> {
-        const [defaultRange, defaultSuggestion] = this.defaultJavaVersion()
         return {
-            supported: props.supported ?? defaultRange,
-            distribution: props.distribution ?? this.defaultJavaPlatform(),
-            suggestedMajor: props.suggestedMajor ?? defaultSuggestion,
+            supported: props.supported ?? this.defaultJavaVersion()[0],
+            suggestedMajor: props.suggestedMajor ?? this.defaultJavaVersion()[1],
+            distribution: props.distribution ?? this.defaultJavaPlatform()
         }
     }
 
     private defaultJavaVersion(): [string, number] {
-        if(mcVersionAtLeast('1.20.5', this.rawServer.minecraftVersion)) {
+        const mcVersion = this.rawServer.minecraftVersion
+        if(mcVersionAtLeast('1.21', mcVersion)) {
             return ['>=21.x', 21]
-        } else if(mcVersionAtLeast('1.17', this.rawServer.minecraftVersion)) {
-            return ['>=17.x', 17]
-        } else {
-            return ['8.x', 8]
         }
+        if(mcVersionAtLeast('1.20.5', mcVersion)) {
+            return ['>=21.x', 21]
+        }
+        if(mcVersionAtLeast('1.18', mcVersion)) {
+            return ['>=17.x', 17]
+        }
+        if(mcVersionAtLeast('1.17', mcVersion)) {
+            return ['>=16.x', 16]
+        }
+        return ['8.x', 8]
     }
 
     private defaultJavaPlatform(): JdkDistribution {
-        return process.platform === Platform.DARWIN ? JdkDistribution.CORRETTO : JdkDistribution.TEMURIN
+        return process.platform === 'darwin' ? JdkDistribution.CORRETTO : JdkDistribution.TEMURIN
     }
  
 }
@@ -237,6 +228,7 @@ export class HeliosModule {
             case Type.ForgeHosted:
             case Type.Fabric:
             case Type.LiteLoader:
+            case Type.NeoForge: // NeoForge libraries go to libraries folder
                 return join(commonDir, 'libraries', relativePath)
             case Type.ForgeMod:
             case Type.LiteMod:
@@ -244,6 +236,8 @@ export class HeliosModule {
                 return join(commonDir, 'modstore', relativePath)
             case Type.FabricMod:
                 return join(commonDir, 'mods', 'fabric', relativePath)
+            case Type.NeoForgeMod: // NeoForge mods get their own folder
+                return join(commonDir, 'mods', 'neoforge', relativePath)
             case Type.File:
             default:
                 return join(instanceDir, this.serverId, relativePath) 
