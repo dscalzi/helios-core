@@ -1,4 +1,4 @@
-import { Distribution, Server, Module, Type, Required as HeliosRequired, JavaVersionProps, JavaPlatformOptions, Platform, JdkDistribution } from 'helios-distribution-types'
+import { Distribution, ForgeProcessor, Server, Module, Type, Required as HeliosRequired, JavaVersionProps, JavaPlatformOptions, Platform, JdkDistribution } from 'helios-distribution-types'
 import { MavenComponents, MavenUtil } from '../util/MavenUtil'
 import { join } from 'path'
 import { LoggerUtil } from '../../util/LoggerUtil'
@@ -23,17 +23,17 @@ export class HeliosDistribution {
 
     private resolveMainServerIndex(): void {
 
-        if(this.rawDistribution.servers.length > 0) {
-            for(let i=0; i<this.rawDistribution.servers.length; i++) {
-                if(this.mainServerIndex == null) {
-                    if(this.rawDistribution.servers[i].mainServer) {
+        if (this.rawDistribution.servers.length > 0) {
+            for (let i = 0; i < this.rawDistribution.servers.length; i++) {
+                if (this.mainServerIndex == null) {
+                    if (this.rawDistribution.servers[i].mainServer) {
                         this.mainServerIndex = i
                     }
                 } else {
                     this.rawDistribution.servers[i].mainServer = false
                 }
             }
-            if(this.mainServerIndex == null) {
+            if (this.mainServerIndex == null) {
                 this.mainServerIndex = 0
                 this.rawDistribution.servers[this.mainServerIndex].mainServer = true
             }
@@ -74,11 +74,11 @@ export class HeliosServer {
 
     private parseAddress(): { hostname: string, port: number } {
         // Srv record lookup here if needed.
-        if(this.rawServer.address.includes(':')) {
+        if (this.rawServer.address.includes(':')) {
             const pieces = this.rawServer.address.split(':')
             const port = Number(pieces[1])
 
-            if(!Number.isInteger(port)) {
+            if (!Number.isInteger(port)) {
                 throw new Error(`Malformed server address for ${this.rawServer.id}. Port must be an integer!`)
             }
 
@@ -93,7 +93,7 @@ export class HeliosServer {
         const options: JavaPlatformOptions[] = this.rawServer.javaOptions?.platformOptions ?? []
 
         const mergeableProps: JavaVersionProps[] = []
-        for(const option of options) {
+        for (const option of options) {
 
             if (option.platform === process.platform) {
                 if (option.architecture === process.arch) {
@@ -110,8 +110,8 @@ export class HeliosServer {
         }
 
         const merged: JavaVersionProps = {}
-        for(let i=mergeableProps.length-1; i>=0; i--) {
-            if(mergeableProps[i] != null) {
+        for (let i = mergeableProps.length - 1; i >= 0; i--) {
+            if (mergeableProps[i] != null) {
                 merged.distribution = mergeableProps[i].distribution
                 merged.supported = mergeableProps[i].supported
                 merged.suggestedMajor = mergeableProps[i].suggestedMajor
@@ -131,9 +131,9 @@ export class HeliosServer {
     }
 
     private defaultJavaVersion(): [string, number] {
-        if(mcVersionAtLeast('1.20.5', this.rawServer.minecraftVersion)) {
+        if (mcVersionAtLeast('1.20.5', this.rawServer.minecraftVersion)) {
             return ['>=21.x', 21]
-        } else if(mcVersionAtLeast('1.17', this.rawServer.minecraftVersion)) {
+        } else if (mcVersionAtLeast('1.17', this.rawServer.minecraftVersion)) {
             return ['>=17.x', 17]
         } else {
             return ['8.x', 8]
@@ -143,12 +143,16 @@ export class HeliosServer {
     private defaultJavaPlatform(): JdkDistribution {
         return process.platform === Platform.DARWIN ? JdkDistribution.CORRETTO : JdkDistribution.TEMURIN
     }
- 
+
 }
 
 export class HeliosModule {
 
     public readonly subModules: HeliosModule[]
+
+    public readonly clientPatch?: HeliosModule
+    public readonly processors?: ForgeProcessor[]
+    public readonly installerModules?: HeliosModule[]
 
     private readonly mavenComponents: Readonly<MavenComponents>
     private readonly required: Readonly<Required<HeliosRequired>>
@@ -165,29 +169,39 @@ export class HeliosModule {
         this.required = this.resolveRequired()
         this.localPath = this.resolveLocalPath(commonDir, instanceDir)
 
-        if(this.rawModule.subModules != null) {
+        if (this.rawModule.subModules != null) {
             this.subModules = this.rawModule.subModules.map(m => new HeliosModule(m, serverId, commonDir, instanceDir))
         } else {
             this.subModules = []
         }
-        
+
+        if ("clientPatch" in this.rawModule) {
+            this.clientPatch = new HeliosModule(this.rawModule.clientPatch!, serverId, commonDir, instanceDir)
+        }
+        if ("processors" in this.rawModule) {
+            this.processors = this.rawModule.processors
+        }
+        if ("installerModules" in this.rawModule) {
+            this.installerModules = this.rawModule.installerModules!.map(m => new HeliosModule(m, serverId, commonDir, instanceDir))
+        }
+
     }
 
     private resolveMavenComponents(): MavenComponents {
 
         // Files need not have a maven identifier if they provide a path.
-        if(this.rawModule.type === Type.File && this.rawModule.artifact.path != null) {
+        if (this.rawModule.type === Type.File && this.rawModule.artifact.path != null) {
             return null! as MavenComponents
         }
         // Version Manifests never provide a maven identifier.
-        if(this.rawModule.type === Type.VersionManifest) {
+        if (this.rawModule.type === Type.VersionManifest) {
             return null! as MavenComponents
         }
 
         const isMavenId = MavenUtil.isMavenIdentifier(this.rawModule.id)
 
-        if(!isMavenId) {
-            if(this.rawModule.type !== Type.File) {
+        if (!isMavenId) {
+            if (this.rawModule.type !== Type.File) {
                 throw new Error(`Module ${this.rawModule.name} (${this.rawModule.id}) of type ${this.rawModule.type} must have a valid maven identifier!`)
             } else {
                 throw new Error(`Module ${this.rawModule.name} (${this.rawModule.id}) of type ${this.rawModule.type} must either declare an artifact path or have a valid maven identifier!`)
@@ -196,14 +210,14 @@ export class HeliosModule {
 
         try {
             return MavenUtil.getMavenComponents(this.rawModule.id)
-        } catch(err) {
+        } catch (err) {
             throw new Error(`Failed to resolve maven components for module ${this.rawModule.name} (${this.rawModule.id}) of type ${this.rawModule.type}. Reason: ${(err as Error).message}`)
         }
-        
+
     }
 
     private resolveRequired(): Required<HeliosRequired> {
-        if(this.rawModule.required == null) {
+        if (this.rawModule.required == null) {
             return {
                 value: true,
                 def: true
@@ -219,7 +233,7 @@ export class HeliosModule {
     private resolveLocalPath(commonDir: string, instanceDir: string): string {
 
         // Version Manifests have a pre-determined path.
-        if(this.rawModule.type === Type.VersionManifest) {
+        if (this.rawModule.type === Type.VersionManifest) {
             return join(commonDir, 'versions', this.rawModule.id, `${this.rawModule.id}.json`)
         }
 
@@ -246,9 +260,9 @@ export class HeliosModule {
                 return join(commonDir, 'mods', 'fabric', relativePath)
             case Type.File:
             default:
-                return join(instanceDir, this.serverId, relativePath) 
+                return join(instanceDir, this.serverId, relativePath)
         }
-        
+
     }
 
     public hasMavenComponents(): boolean {
@@ -296,6 +310,10 @@ export class HeliosModule {
 
     public hasSubModules(): boolean {
         return this.subModules.length > 0
+    }
+
+    public isForgeGradle3(): boolean {
+        return this.rawModule.type === Type.Forge && this.clientPatch !== undefined && this.processors !== undefined
     }
 
 }
