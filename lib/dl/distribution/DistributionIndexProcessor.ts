@@ -1,7 +1,7 @@
 import { LoggerUtil } from '../../util/LoggerUtil'
 import { IndexProcessor } from '../IndexProcessor'
 import { AssetGuardError } from '../AssetGuardError'
-import { validateLocalFile, getVersionJsonPath} from '../../common/util/FileUtils'
+import { validateLocalFile, getVersionJsonPath } from '../../common/util/FileUtils'
 import { Asset, HashAlgo } from '../Asset'
 import { HeliosDistribution, HeliosModule, HeliosServer } from '../../common/distribution/DistributionFactory'
 import { Type } from 'helios-distribution-types'
@@ -27,10 +27,10 @@ export class DistributionIndexProcessor extends IndexProcessor {
         return 1
     }
 
-    public async validate(onStageComplete: () => Promise<void>): Promise<{[category: string]: Asset[]}> {
-        
+    public async validate(onStageComplete: () => Promise<void>): Promise<{ [category: string]: Asset[] }> {
+
         const server: HeliosServer = this.distribution.getServerById(this.serverId)!
-        if(server == null) {
+        if (server == null) {
             throw new AssetGuardError(`Invalid server id ${this.serverId}`)
         }
 
@@ -48,10 +48,10 @@ export class DistributionIndexProcessor extends IndexProcessor {
     }
 
     private async validateModules(modules: HeliosModule[], accumulator: Asset[]): Promise<void> {
-        for(const module of modules) {
+        for (const module of modules) {
             const hash = module.rawModule.artifact.MD5
 
-            if(!await validateLocalFile(module.getPath(), HashAlgo.MD5, hash)) {
+            if (!await validateLocalFile(module.getPath(), HashAlgo.MD5, hash) && module.rawModule.artifact.url !== "") {
                 accumulator.push({
                     id: module.rawModule.id,
                     hash: hash!,
@@ -62,8 +62,13 @@ export class DistributionIndexProcessor extends IndexProcessor {
                 })
             }
 
-            if(module.hasSubModules()) {
+            if (module.hasSubModules()) {
                 await this.validateModules(module.subModules, accumulator)
+            }
+
+            if (module.isForgeGradle3()) {
+                await this.validateModules(module.installerModules!, accumulator)
+                await this.validateModules([module.clientPatch!], accumulator)
             }
         }
     }
@@ -71,17 +76,17 @@ export class DistributionIndexProcessor extends IndexProcessor {
     public async loadModLoaderVersionJson(): Promise<VersionJsonBase> {
 
         const server: HeliosServer = this.distribution.getServerById(this.serverId)!
-        if(server == null) {
+        if (server == null) {
             throw new AssetGuardError(`Invalid server id ${this.serverId}`)
         }
 
         const modLoaderModule = server.modules.find(({ rawModule: { type } }) => type === Type.ForgeHosted || type === Type.Forge || type === Type.Fabric)
 
-        if(modLoaderModule == null) {
+        if (modLoaderModule == null) {
             throw new AssetGuardError('No mod loader found!')
         }
 
-        if(modLoaderModule.rawModule.type === Type.Fabric
+        if (modLoaderModule.rawModule.type === Type.Fabric
             || DistributionIndexProcessor.isForgeGradle3(server.rawServer.minecraftVersion, modLoaderModule.getMavenComponents().version)) {
             return await this.loadVersionManifest<VersionJsonBase>(modLoaderModule)
         } else {
@@ -92,22 +97,22 @@ export class DistributionIndexProcessor extends IndexProcessor {
 
                 const data = JSON.parse((await zip.entryData('version.json')).toString('utf8')) as VersionJsonBase
                 const writePath = getVersionJsonPath(this.commonDir, data.id)
-    
+
                 await ensureDir(dirname(writePath))
                 await writeJson(writePath, data)
-    
+
                 return data
             }
             finally {
                 await zip.close()
             }
-            
+
         }
     }
 
     public async loadVersionManifest<T>(modLoaderModule: HeliosModule): Promise<T> {
-        const versionManifstModule = modLoaderModule.subModules.find(({ rawModule: { type }}) => type === Type.VersionManifest)
-        if(versionManifstModule == null) {
+        const versionManifstModule = modLoaderModule.subModules.find(({ rawModule: { type } }) => type === Type.VersionManifest)
+        if (versionManifstModule == null) {
             throw new AssetGuardError('No mod loader version manifest module found!')
         }
 
@@ -117,28 +122,28 @@ export class DistributionIndexProcessor extends IndexProcessor {
     // TODO Move this to a util maybe
     public static isForgeGradle3(mcVersion: string, forgeVersion: string): boolean {
 
-        if(mcVersionAtLeast('1.13', mcVersion)) {
+        if (mcVersionAtLeast('1.13', mcVersion)) {
             return true
         }
 
         try {
-            
+
             const forgeVer = forgeVersion.split('-')[1]
 
             const maxFG2 = [14, 23, 5, 2847]
             const verSplit = forgeVer.split('.').map(v => Number(v))
 
-            for(let i=0; i<maxFG2.length; i++) {
-                if(verSplit[i] > maxFG2[i]) {
+            for (let i = 0; i < maxFG2.length; i++) {
+                if (verSplit[i] > maxFG2[i]) {
                     return true
-                } else if(verSplit[i] < maxFG2[i]) {
+                } else if (verSplit[i] < maxFG2[i]) {
                     return false
                 }
             }
-        
+
             return false
 
-        } catch(err) {
+        } catch (err) {
             throw new Error('Forge version is complex (changed).. launcher requires a patch.')
         }
     }
